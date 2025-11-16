@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Repo Explorer</title>
+<style>
+:root{--bg:#0b0f14;--panel:#0f1720;--accent:#00ff9c;--muted:#8b98a6;--glass: rgba(255,255,255,0.03)}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter, sans-serif; background:linear-gradient(180deg,#061017 0%,#071424 60%);color:#e6eef6}
+.app{max-width:1100px;margin:28px auto;padding:18px}
+.header{display:flex;gap:12px;align-items:center}
+.logo{font-weight:700;font-size:18px;color:var(--accent);background:linear-gradient(90deg, rgba(0,255,156,0.12), transparent);padding:8px 12px;border-radius:8px;box-shadow:0 6px 18px rgba(0,255,156,0.04)}
+.title{font-size:16px;color:#bfeadf}
+.controls{margin-top:18px;display:grid;grid-template-columns:1fr 240px;gap:10px}
+.card{background:var(--panel);border-radius:12px;padding:12px;box-shadow:0 8px 30px rgba(2,6,23,0.6);border:1px solid rgba(255,255,255,0.03)}
+.input,.token{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+.btn{background:linear-gradient(90deg,#062b24,#04322a);border:1px solid rgba(0,255,156,0.12);color:var(--accent);padding:8px 12px;border-radius:10px;cursor:pointer}
+.btn:disabled{opacity:0.45;cursor:default}
+.meta{font-size:13px;color:var(--muted);margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 360px;gap:12px;margin-top:14px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chip{padding:6px 10px;border-radius:999px;background:var(--glass);font-size:13px;color:var(--muted);cursor:pointer;border:1px solid rgba(255,255,255,0.02)}
+.chip.active{background:rgba(0,255,156,0.06);color:var(--accent);border-color:rgba(0,255,156,0.12)}
+.group{margin-top:12px}
+.group-title{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:rgba(255,255,255,0.02);border-radius:8px}
+.repo{display:flex;justify-content:space-between;gap:10px;padding:10px;border-radius:8px;margin-top:8px;background:linear-gradient(90deg, rgba(255,255,255,0.01), transparent)}
+.repo-left{max-width:72%}
+.repo h4{margin:0;font-size:15px}
+.repo p{margin:6px 0 0 0;color:var(--muted);font-size:13px}
+.tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.tag{font-size:12px;padding:5px 8px;border-radius:999px;background:rgba(255,255,255,0.02);color:var(--muted)}
+.stat{font-size:13px;color:var(--muted);display:flex;gap:10px;align-items:center}
+.small{font-size:12px;color:var(--muted)}
+.progress{height:6px;background:rgba(255,255,255,0.03);border-radius:999px;overflow:hidden;margin-top:8px}
+.progress>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#9de6c8);width:0%}
+.footer{margin-top:18px;font-size:13px;color:var(--muted)}
+.search{width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+<div class="header">
+<div class="logo">GH-EXP</div>
+<div><div class="title">GitHub Repo Explorer</div><div class="meta">Paste GitHub username or profile URL, optional token for higher rate limits</div></div>
+</div>
+<form id="form" class="controls card" onsubmit="return false;">
+<div style="display:flex;gap:8px;align-items:center">
+<input id="input" class="input" placeholder="username or https://github.com/username" />
+<button id="fetchBtn" class="btn">Fetch</button>
+</div>
+<div style="display:flex;gap:8px;margin-top:8px">
+<input id="token" class="token" placeholder="Optional GitHub token" />
+<select id="groupBy" class="input">
+<option value="language">Group: Language</option>
+<option value="topics">Group: Topics</option>
+<option value="none">No grouping</option>
+</select>
+<select id="sortBy" class="input">
+<option value="stars">Sort: Stars</option>
+<option value="updated">Sort: Updated</option>
+<option value="name">Sort: Name</option>
+</select>
+</div>
+</form>
+<div class="grid">
+<div class="left">
+<div class="card">
+<input id="search" class="search" placeholder="Filter repositories by name, description, or topic" />
+<div class="filters" id="languageChips"></div>
+<div id="results"></div>
+</div>
+</div>
+<div class="right">
+<div class="card">
+<div class="small">Progress</div>
+<div class="progress"><i id="progressBar"></i></div>
+<div id="stats" style="margin-top:10px"></div>
+<div style="margin-top:12px">
+<div class="small">Actions</div>
+<div style="display:flex;gap:8px;margin-top:8px">
+<button class="chip" id="collapseAll">Collapse all</button>
+<button class="chip" id="expandAll">Expand all</button>
+<button class="chip" id="clear">Clear</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="footer">Built with vanilla JavaScript • GitHub REST API</div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let allRepos = [];
+function setProgress(pct){ $('progressBar').style.width = pct+'%'; }
+function extractOwner(text){ if(!text) return ''; try{ if(text.includes('github.com')){ const url=text.startsWith('http')? new URL(text):new URL('https://'+text); return url.pathname.split('/').filter(Boolean)[0]||'';} return text.trim().split('/')[0];}catch(e){return text.trim();}}
+async function fetchAllRepos(username, token){
+let gathered=[]; let page=1; const per_page=100;
+const headers={Accept:'application/vnd.github.mercy-preview+json, application/vnd.github+json'};
+if(token) headers.Authorization='token '+token;
+while(true){
+const res=await fetch(`https://api.github.com/users/${encodeURIComponent(username)}/repos?per_page=${per_page}&page=${page}&type=owner&sort=updated`,{headers});
+if(res.status===404) throw new Error('User not found');
+if(res.status===401) throw new Error('Unauthorized');
+if(res.status===403){ const txt=await res.text(); throw new Error('Rate limited/forbidden '+txt.slice(0,200));}
+const data=await res.json(); if(!Array.isArray(data)) throw new Error('Unexpected response');
+gathered=gathered.concat(data); setProgress(Math.min(90,30*page));
+if(data.length<per_page) break; page++;
+}
+return gathered.map(r=>({id:r.id,name:r.name,full_name:r.full_name,html_url:r.html_url,description:r.description,language:r.language||'Unknown',topics:r.topics||[],stargazers_count:r.stargazers_count||0,forks_count:r.forks_count||0,updated_at:r.updated_at,archived:r.archived,private:r.private}));
+}
+function groupRepos(repos, mode){
+const map={}; if(mode==='none'){ map['All']=repos; return map;}
+if(mode==='language'){repos.forEach(r=>{const l=r.language||'Unknown'; (map[l]=map[l]||[]).push(r);}); return map;}
+if(mode==='topics'){repos.forEach(r=>{if(r.topics.length) r.topics.forEach(t=>(map[t]=map[t]||[]).push(r)); else (map['(no topics)']=map['(no topics)']||[]).push(r);}); return map;}
+return {'All':repos};
+}
+function makeRepoElement(r){
+const div=document.createElement('div'); div.className='repo';
+const left=document.createElement('div'); left.className='repo-left';
+const h=document.createElement('h4'); const a=document.createElement('a'); a.href=r.html_url; a.textContent=r.name; a.target='_blank'; a.style.color='var(--accent)'; h.appendChild(a);
+const p=document.createElement('p'); p.textContent=r.description||'';
+const tags=document.createElement('div'); tags.className='tags';
+const t1=document.createElement('span'); t1.className='tag'; t1.textContent=r.language||'Unknown'; tags.appendChild(t1);
+if(r.topics.length){ r.topics.slice(0,5).forEach(t=>{const s=document.createElement('span'); s.className='tag'; s.textContent=t; tags.appendChild(s); });}
+left.appendChild(h); left.appendChild(p); left.appendChild(tags);
+const right=document.createElement('div'); right.className='stat'; right.innerHTML=`<div><div class="small">★ ${r.stargazers_count}</div><div class="small">Forks: ${r.forks_count}</div></div>`;
+div.appendChild(left); div.appendChild(right); return div;
+}
+function renderGroups(map){
+const results=$('results'); results.innerHTML='';
+const keys=Object.keys(map).sort(); if(keys.length===0){results.innerHTML='<div class="empty">No repositories found.</div>'; return;}
+keys.forEach(k=>{
+const groupDiv=document.createElement('div'); groupDiv.className='group card';
+const title=document.createElement('div'); title.className='group-title'; const left=document.createElement('div'); left.innerHTML=`<strong>${k}</strong> <span class="small">(${map[k].length})</span>`;
+const right=document.createElement('div'); const toggle=document.createElement('button'); toggle.className='chip'; toggle.textContent='Toggle'; right.appendChild(toggle);
+title.appendChild(left); title.appendChild(right); groupDiv.appendChild(title);
+const list=document.createElement('div'); list.style.marginTop='8px'; map[k].forEach(r=>list.appendChild(makeRepoElement(r))); groupDiv.appendChild(list);
+toggle.addEventListener('click',()=>{list.style.display=list.style.display==='none'?'':'none';}); results.appendChild(groupDiv);
+});
+}
+function renderLanguageChips(repos){
+const map={}; repos.forEach(r=>{const l=r.language||'Unknown'; map[l]=(map[l]||0)+1;});
+const container=$('languageChips'); container.innerHTML=''; Object.keys(map).sort().forEach(lang=>{const c=document.createElement('button'); c.className='chip'; c.textContent=`${lang} (${map[lang]})`; c.dataset.lang=lang;
+c.addEventListener('click',()=>{c.classList.toggle('active'); applyFiltersAndRender();}); container.appendChild(c);});
+}
+function applyFiltersAndRender(){
+let filtered=allRepos.slice();
+const q=$('search').value.trim().toLowerCase();
+const groupBy=$('groupBy').value;
+const sortBy=$('sortBy').value;
+const langFilter=Array.from(document.querySelectorAll('#languageChips .chip.active')).map(c=>c.dataset.lang);
+filtered=filtered.filter(r=>{if(langFilter.length && langFilter.indexOf(r.language)===-1) return false; if(!q) return true; if(r.name.toLowerCase().includes(q)) return true; if((r.description||'').toLowerCase().includes(q)) return true; if(r.topics.some(t=>t.toLowerCase().includes(q))) return true; return false;});
+if(sortBy==='stars') filtered.sort((a,b)=>b.stargazers_count-a.stargazers_count);
+else if(sortBy==='updated') filtered.sort((a,b)=>new Date(b.updated_at)-new Date(a.updated_at));
+else filtered.sort((a,b)=>a.name.localeCompare(b.name));
+renderGroups(groupRepos(filtered,groupBy));
+}
+$('fetchBtn').addEventListener('click',async()=>{
+const input=$('input').value.trim(); const token=$('token').value.trim(); const owner=extractOwner(input);
+if(!owner){alert('Provide GitHub username or URL'); return;}
+allRepos=[]; setProgress(2);
+try{allRepos=await fetchAllRepos(owner,token); setProgress(95);
+renderLanguageChips(allRepos); $('ownerName')&&($('ownerName').textContent=owner); applyFiltersAndRender(); setProgress(100);
+}catch(err){alert('Error: '+err.message); setProgress(0);}
+});
+$('search').addEventListener('input',()=>applyFiltersAndRender());
+$('groupBy').addEventListener('change',()=>applyFiltersAndRender());
+$('sortBy').addEventListener('change',()=>applyFiltersAndRender());
+$('collapseAll').addEventListener('click',()=>{document.querySelectorAll('#results .group .group-title + div').forEach(d=>d.style.display='none');});
+$('expandAll').addEventListener('click',()=>{document.querySelectorAll('#results .group .group-title + div').forEach(d=>d.style.display='');});
+$('clear').addEventListener('click',()=>{allRepos=[];$('results').innerHTML='';$('languageChips').innerHTML='';setProgress(0);$('input').value='';$('token').value='';$('search').value='';});
+</script>
+</body>
+</html>
